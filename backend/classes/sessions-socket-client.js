@@ -2,7 +2,8 @@ const WebSocketClient = require("./websocket-client.js");
 
 let wsClient;
 
-let sessionData = [];
+// null until a Sessions message arrives on an open socket: "unknown", not "nobody is watching"
+let sessionData = null;
 let errorCount = 0;
 const maxErrorCount = 3;
 const reconnectInterval = 60000;
@@ -21,6 +22,7 @@ function initializeClient(websocketUrl, apiKey) {
   
   wsClient.onOpen = () => {
     console.log(`[JELLYFIN-WEBSOCKET]: Connected to the server.`);
+    sessionData = null;
     errorCount = 0;
     reconnectNextAttempt = null;
 
@@ -62,13 +64,13 @@ function initializeClient(websocketUrl, apiKey) {
 
   wsClient.onClose = () => {
     console.log(`[JELLYFIN-WEBSOCKET]: Disconnected from the server.`);
-    sessionData = [];
+    sessionData = null;
   };
 
   wsClient.onError = (error) => {
     console.error("[JELLYFIN-WEBSOCKET]: Error:", error);
     errorCount++;
-    sessionData = [];
+    sessionData = null;
   };
 }
 
@@ -107,12 +109,12 @@ async function getSessionData(websocketUrl, apikey) {
     if (errorCount < maxErrorCount) {
       if (wsClient.getConnectionStatus() != "OPEN") {
         console.log("[JELLYFIN-WEBSOCKET]: WebSocket connection failed.");
-        sessionData = [];
+        sessionData = null;
         return null;
       }
     }
   }
-  return sessionData;
+  return wsClient != null && wsClient.getConnectionStatus() == "OPEN" ? sessionData : null;
 }
 
 module.exports = { getSessionData, connect };

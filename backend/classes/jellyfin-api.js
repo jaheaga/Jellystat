@@ -461,7 +461,7 @@ class JellyfinAPI {
 
   async getSessions() {
     if (!this.configReady) {
-      return [];
+      return null;
     }
     try {
       if (
@@ -501,8 +501,12 @@ class JellyfinAPI {
             this.sessionErrorCounter++;
             console.log("[JELLYFIN-API]: /sessions - Unable to connect. Please check the URL and your network connection");
           }
-          return { data: [] };
+          return null;
         });
+      // null: Jellyfin could not be asked, which says nothing about who is watching (callers keep their state)
+      if (response == null) {
+        return null;
+      }
       let result = response.data && Array.isArray(response.data) ? response.data : [];
 
       if (result.length > 0) {
@@ -516,7 +520,7 @@ class JellyfinAPI {
       return result;
     } catch (error) {
       this.#errorHandler(error);
-      return [];
+      return null;
     }
   }
 

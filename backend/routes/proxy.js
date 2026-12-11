@@ -139,7 +139,7 @@ router.get("/Users/Images/Primary/", async (req, res) => {
 router.get("/getSessions", async (req, res) => {
   try {
     const sessions = await API.getSessions();
-    res.send(sessions);
+    res.send(sessions ?? []);
   } catch (error) {
     res.status(503);
     res.send(error);

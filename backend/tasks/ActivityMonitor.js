@@ -82,7 +82,11 @@ async function getSessionsNotInWatchDog(SessionData, WatchdogData) {
   return newData;
 }
 
-function getWatchDogNotInSessions(SessionData, WatchdogData) {
+// lastSeenAt: when the sessions were last read before this poll (null right after Jellystat starts, then each play's
+// saved LastSeen is used). A play that is gone is closed at the time it was last seen. When Jellyfin could not be
+// reached for a while, a play that ended in that gap is closed where it was last seen (the gap is not counted), while a
+// play still running after the gap keeps it, since the person was watching all along.
+function getWatchDogNotInSessions(SessionData, WatchdogData, lastSeenAt) {
   const removedData = WatchdogData.filter((wdData) => {
     if (SessionData.length === 0) return true;
     return !SessionData.some((sessionData) => {
@@ -106,7 +110,10 @@ function getWatchDogNotInSessions(SessionData, WatchdogData) {
   removedData.map((obj) => {
     obj.Id = obj.ActivityId;
     const startTime = dayjs(obj.ActivityDateInserted);
-    const endTime = dayjs();
+    let endTime = lastSeenAt ?? (obj.LastSeen ? dayjs(obj.LastSeen) : dayjs());
+    if (endTime.isBefore(startTime)) {
+      endTime = startTime;
+    }
 
     const diffInSeconds = endTime.diff(startTime, "seconds");
 
@@ -123,6 +130,8 @@ function getWatchDogNotInSessions(SessionData, WatchdogData) {
 }
 
 let currentIntervalId = null;
+let lastSessionsReadAt = null;
+let lastSeenSavedAt = null;
 let lastHadActiveSessions = false;
 let cachedPollingSettings = {
   activeSessionsInterval: 1000,
@@ -160,6 +169,13 @@ async function ActivityMonitor(defaultInterval) {
 
       const ExcludedUsers = config.settings?.ExcludedUsers || [];
       const apiSessionData = await API.getSessions();
+      if (apiSessionData == null) {
+        // Jellyfin could not be reached: that says nothing about who is watching, so every open play stays open
+        sendUpdate("sessions", []);
+        return;
+      }
+      const lastSeenAt = lastSessionsReadAt;
+      lastSessionsReadAt = dayjs();
       const SessionData = apiSessionData.filter((row) => row.NowPlayingItem !== undefined && !ExcludedUsers.includes(row.UserId));
       sendUpdate("sessions", apiSessionData);
 
@@ -199,7 +215,20 @@ async function ActivityMonitor(defaultInterval) {
 
       const WatchdogDataToInsert = await getSessionsNotInWatchDog(SessionData, WatchdogData);
       const WatchdogDataToUpdate = await getSessionsInWatchDog(SessionData, WatchdogData);
-      const dataToRemove = await getWatchDogNotInSessions(SessionData, WatchdogData);
+      const dataToRemove = await getWatchDogNotInSessions(SessionData, WatchdogData, lastSeenAt);
+
+      // save when the plays still running were last seen, at most every 15 seconds, so a restart of Jellystat doesn't
+      // count the time it was down (or Jellyfin was unreachable) as watched
+      if (!lastSeenSavedAt || lastSessionsReadAt.diff(lastSeenSavedAt, "seconds") >= 15) {
+        const stillPlaying = WatchdogData.filter((wd) => !dataToRemove.includes(wd)).map((wd) => wd.ActivityId);
+        if (stillPlaying.length > 0) {
+          await db.query(`UPDATE jf_activity_watchdog SET "LastSeen" = $1 WHERE "ActivityId" = ANY($2)`, [
+            lastSessionsReadAt.format("YYYY-MM-DD HH:mm:ss.SSSZ"),
+            stillPlaying,
+          ]);
+          lastSeenSavedAt = lastSessionsReadAt;
+        }
+      }
 
       /////////////////
 
@@ -310,7 +339,8 @@ async function ActivityMonitor(defaultInterval) {
                 (row) =>
                   playbackToInsert.some(
                     (pbi) => pbi.NowPlayingItemId === row.NowPlayingItemId && pbi.EpisodeId === row.EpisodeId,
-                  ) && row.Progress <= 80.0,
+                  ) &&
+                  (row.Progress == null || Number(row.Progress) <= 80.0),
               );
             } else {
               return [];
@@ -343,7 +373,7 @@ async function ActivityMonitor(defaultInterval) {
             if (existingrow) {
               playbackData.Id = existingrow.Id;
               playbackData.PlaybackDuration = Number(existingrow.PlaybackDuration) + Number(playbackData.PlaybackDuration);
-              playbackData.ActivityDateInserted = dayjs().format("YYYY-MM-DD HH:mm:ss.SSSZ");
+              // playbackData.ActivityDateInserted is already the time the play was closed
               return true;
             }
             return false;

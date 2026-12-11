@@ -21,6 +21,7 @@ const columnsPlayback = [
   "OriginalContainer",
   "RemoteEndPoint",
   "ServerId",
+  { name: "RunTimeTicks", def: null },
 ];
 
 const mappingPlayback = (item) => ({
@@ -46,6 +47,7 @@ const mappingPlayback = (item) => ({
   OriginalContainer: item.OriginalContainer ? item.OriginalContainer : null,
   RemoteEndPoint: item.RemoteEndPoint ? item.RemoteEndPoint : null,
   ServerId: item.ServerId ? item.ServerId : null,
+  RunTimeTicks: item.RunTimeTicks || (item.NowPlayingItem?.Type === "TvChannel" ? null : item.NowPlayingItem?.RunTimeTicks) || null,
 });
 
 module.exports = {

@@ -25,6 +25,7 @@ const jf_activity_watchdog_columns = [
   "OriginalContainer",
   "RemoteEndPoint",
   "ServerId",
+  { name: "RunTimeTicks", def: null },
 ];
 
 const jf_activity_watchdog_mapping = (item) => ({
@@ -52,6 +53,8 @@ const jf_activity_watchdog_mapping = (item) => ({
   OriginalContainer: item.NowPlayingItem && item.NowPlayingItem.Container ? item.NowPlayingItem.Container : null,
   RemoteEndPoint: item.RemoteEndPoint || null,
   ServerId: item.ServerId || null,
+  // a live channel reports the current programme's runtime, which says nothing about the play
+  RunTimeTicks: item.NowPlayingItem.Type === "TvChannel" ? null : item.NowPlayingItem.RunTimeTicks || null,
 });
 
 module.exports = {

@@ -447,7 +447,7 @@ class EmbyAPI {
 
   async getSessions() {
     if (!this.configReady) {
-      return [];
+      return null;
     }
     try {
       let url = `${this.config.JF_HOST}/sessions`;
@@ -470,8 +470,12 @@ class EmbyAPI {
             this.sessionErrorCounter++;
             console.log("[EMBY-API]: /sessions - Unable to connect. Please check the URL and your network connection");
           }
-          return { data: [] };
+          return null;
         });
+      // null: the server could not be asked, which says nothing about who is watching (callers keep their state)
+      if (response == null) {
+        return null;
+      }
       let result = response.data && Array.isArray(response.data) ? response.data : [];
 
       if (result.length > 0) {
@@ -485,7 +489,7 @@ class EmbyAPI {
       return result;
     } catch (error) {
       this.#errorHandler(error);
-      return [];
+      return null;
     }
   }
 
