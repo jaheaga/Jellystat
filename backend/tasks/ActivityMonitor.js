@@ -141,7 +141,20 @@ let cachedPollingSettings = {
 async function ActivityMonitor(defaultInterval) {
   // console.log("Activity Monitor started with default interval: " + defaultInterval);
 
+  // one poll at a time: when the database is slow a poll can outlast the interval, and overlapping polls would read the
+  // same open plays and save or close them twice
+  let polling = false;
   const runMonitoring = async () => {
+    if (polling) return;
+    polling = true;
+    try {
+      return await poll();
+    } finally {
+      polling = false;
+    }
+  };
+
+  const poll = async () => {
     try {
       const config = await new configClass().getConfig();
 
@@ -273,7 +286,8 @@ async function ActivityMonitor(defaultInterval) {
 
         //insert new rows where not existing items
         // console.log("Inserted " + WatchdogDataToInsert.length + " wd playback records");
-        db.insertBulk("jf_activity_watchdog", WatchdogDataToInsert, jf_activity_watchdog_columns);
+        // awaited: unawaited, a slow database got a new insert of the same play every poll until the pool ran out
+        await db.insertBulk("jf_activity_watchdog", WatchdogDataToInsert, jf_activity_watchdog_columns);
         console.log("New Data Inserted: ", WatchdogDataToInsert.length);
       }
 
@@ -399,19 +413,28 @@ async function ActivityMonitor(defaultInterval) {
           );
         }
 
-        if (toDeleteIds.length > 0) {
-          await db.deleteBulk("jf_activity_watchdog", toDeleteIds, "ActivityId");
-          console.log("Removed Data from WD Count: ", dataToRemove.length);
-        }
+        // Save the finished plays before taking them off the watchdog: if saving fails they stay open and the next poll
+        // saves them again (a play keeps its watchdog Id, and the insert is an upsert, so a retry doesn't duplicate it).
         if (playbackToInsert.length > 0) {
-          await db.insertBulk("jf_playback_activity", playbackToInsert, columnsPlayback);
+          const saved = await db.insertBulk("jf_playback_activity", playbackToInsert, columnsPlayback);
+          if (saved.Result !== "SUCCESS") {
+            console.error("[ActivityMonitor] Finished plays not saved, will try again:", saved.message);
+            return;
+          }
           console.log("Activity inserted/updated Count: ", playbackToInsert.length);
-          // console.log("Inserted " + playbackToInsert.length + " new playback records");
         }
 
         if (ExistingDataToUpdate.length > 0) {
-          await db.insertBulk("jf_playback_activity", ExistingDataToUpdate, columnsPlayback);
-          // console.log("Updated " + playbackToInsert.length + " playback records");
+          const saved = await db.insertBulk("jf_playback_activity", ExistingDataToUpdate, columnsPlayback);
+          if (saved.Result !== "SUCCESS") {
+            console.error("[ActivityMonitor] Resumed plays not saved, will try again:", saved.message);
+            return;
+          }
+        }
+
+        if (toDeleteIds.length > 0) {
+          await db.deleteBulk("jf_activity_watchdog", toDeleteIds, "ActivityId");
+          console.log("Removed Data from WD Count: ", dataToRemove.length);
         }
 
         ///////////////////////////

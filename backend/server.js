@@ -1,5 +1,10 @@
 // core
 require("dotenv").config();
+
+// A failed background promise (a database timeout while recording a play) is logged; it must not stop Jellystat.
+process.on("unhandledRejection", (reason) => {
+  console.error("[JELLYSTAT]: Unhandled rejection:", reason);
+});
 const http = require("http");
 const fs = require("fs");
 const path = require("path");

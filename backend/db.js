@@ -23,7 +23,8 @@ const pool = new Pool({
   port: _POSTGRES_PORT,
   max: 20, // Maximum number of connections in the pool
   idleTimeoutMillis: 30000, // Close idle clients after 30 seconds
-  connectionTimeoutMillis: 2000, // Return an error after 2 seconds if connection could not be established
+  // how long to wait for a connection; a busy server can need more than a couple of seconds
+  connectionTimeoutMillis: Number(process.env.POSTGRES_CONNECTION_TIMEOUT_MS) || 10000,
   ...(process.env.POSTGRES_SSL_ENABLED === "true" ? { ssl: { rejectUnauthorized: _POSTGRES_SSL_REJECT_UNAUTHORIZED } } : {}),
 });
 
@@ -33,8 +34,21 @@ pool.on("error", (err, client) => {
   //process.exit(-1);
 });
 
+// Takes a connection from the pool, trying again a couple of times when the database is slow to answer.
+async function connect(attempts = 3) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await pool.connect();
+    } catch (error) {
+      if (attempt >= attempts) throw error;
+      console.warn(`[JELLYSTAT]: No database connection (${error.message}), trying again (${attempt}/${attempts - 1})`);
+      await new Promise((resolve) => setTimeout(resolve, attempt * 2000));
+    }
+  }
+}
+
 async function deleteBulk(table_name, data, pkName) {
-  const client = await pool.connect();
+  const client = await connect();
   let result = "SUCCESS";
   let message = "";
   try {
@@ -72,7 +86,7 @@ function formatForCsv(value) {
 }
 
 async function updateSingleFieldBulk(table_name, data, field_name, new_value, where_field) {
-  const client = await pool.connect();
+  const client = await connect();
   let result = "SUCCESS";
   let message = "";
   if (where_field === undefined || where_field === null || where_field === "") {
@@ -195,7 +209,7 @@ async function insertBulk(table_name, data, columns) {
   }
 
   //
-  const client = await pool.connect();
+  const client = await connect();
   let result = "SUCCESS";
   let message = "";
   try {
