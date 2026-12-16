@@ -230,22 +230,43 @@ async function archiveLibraryItems(fetchedData) {
   }
 }
 
+// Groups rows by series in one pass. Building the list of series with a plain map() repeats each
+// series once per season or episode, which used to run the lookup and the bulk insert that many times.
+function groupBySeries(rows) {
+  const bySeries = new Map();
+  for (const row of rows) {
+    if (!bySeries.has(row.SeriesId)) bySeries.set(row.SeriesId, []);
+    bySeries.get(row.SeriesId).push(row);
+  }
+  return bySeries;
+}
+
+// Returns a Map of SeriesId -> existing ids, read with a single query for all the series in the batch.
+async function existingIdsBySeries(table, idColumn, seriesIds) {
+  const existing = new Map(seriesIds.map((id) => [id, []]));
+  const ids = seriesIds.filter((id) => id != null);
+  if (ids.length === 0) return existing;
+  const res = await db.query(`SELECT "SeriesId", "${idColumn}" FROM public.${table} WHERE "SeriesId" = ANY($1)`, [ids]);
+  if (!res?.rows) throw new Error(`Error reading existing rows from ${table}`);
+  for (const row of res.rows) existing.get(row.SeriesId)?.push(row[idColumn]);
+  return existing;
+}
+
 async function syncSeasons(seasons) {
-  const shows = seasons.map((season) => season.SeriesId);
+  const bySeries = groupBySeries(seasons);
+  const existingBySeries = await existingIdsBySeries("jf_library_seasons", "Id", [...bySeries.keys()]);
 
   let insertSeasonsCount = 0;
   let updateSeasonsCount = 0;
 
-  for (const show of shows) {
-    const existingIdsSeasons = await db
-      .query(`SELECT *	FROM public.jf_library_seasons where "SeriesId" = '${show}'`)
-      .then((res) => res.rows.map((row) => row.Id));
+  for (const [show, showSeasons] of bySeries) {
+    const existingIdsSeasons = existingBySeries.get(show) ?? [];
 
-    let seasonsToInsert = [];
-    seasonsToInsert = await seasons.filter((season) => season.SeriesId == show).map(jf_library_seasons_mapping);
+    let seasonsToInsert = showSeasons.map(jf_library_seasons_mapping);
 
     if (syncTask.taskName === taskName.partialsync) {
-      seasonsToInsert = seasonsToInsert.filter((season) => !existingIdsSeasons.some((id) => id === season.Id));
+      const existing = new Set(existingIdsSeasons);
+      seasonsToInsert = seasonsToInsert.filter((season) => !existing.has(season.Id));
     }
 
     if (seasonsToInsert.length !== 0) {
@@ -269,23 +290,20 @@ async function syncSeasons(seasons) {
   return { insertSeasonsCount: insertSeasonsCount, updateSeasonsCount: updateSeasonsCount };
 }
 async function syncEpisodes(episodes) {
-  const shows = episodes.map((episode) => episode.SeriesId);
+  const bySeries = groupBySeries(episodes);
+  const existingBySeries = await existingIdsBySeries("jf_library_episodes", "EpisodeId", [...bySeries.keys()]);
 
   let insertEpisodeCount = 0;
   let updateEpisodeCount = 0;
 
-  for (const show of shows) {
-    const existingIdsEpisodes = await db
-      .query(`SELECT "EpisodeId"	FROM public.jf_library_episodes where "SeriesId" = '${show}'`)
-      .then((res) => res.rows.map((row) => row.EpisodeId));
+  for (const [show, showEpisodes] of bySeries) {
+    const existingIdsEpisodes = existingBySeries.get(show) ?? [];
 
-    let episodesToInsert = [];
-    episodesToInsert = await episodes.filter((episode) => episode.SeriesId == show).map(jf_library_episodes_mapping);
+    let episodesToInsert = showEpisodes.map(jf_library_episodes_mapping);
 
     if (syncTask.taskName === taskName.partialsync) {
-      episodesToInsert = episodesToInsert.filter(
-        (episode) => !existingIdsEpisodes.some((EpisodeId) => EpisodeId === episode.EpisodeId)
-      );
+      const existing = new Set(existingIdsEpisodes);
+      episodesToInsert = episodesToInsert.filter((episode) => !existing.has(episode.EpisodeId));
     }
 
     if (episodesToInsert.length !== 0) {
